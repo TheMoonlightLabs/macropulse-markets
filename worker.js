@@ -2,7 +2,7 @@
 // Ingests live Coinbase Exchange, FRED CSV, US Treasury Fiscal Data, and SEC EDGAR.
 // Zero external dependencies. WebCrypto SHA-256 provenance + prop-1 hardened Ed25519 x402 batching.
 
-const VERSION = "0.1.0";
+const VERSION = "0.2.0";
 const SITE_URL = "https://themoonlightlabs.github.io/macropulse-markets/";
 const API_URL = "https://an-omar-macropulse.moonlightlabs.workers.dev";
 const SEC_UA = "MacroPulse/0.1 (omar@themoonlightlabs.org)";
@@ -148,7 +148,20 @@ export async function verifyEd25519Payment(headerValue) {
     const msgBytes = new TextEncoder().encode(payload);
     const valid = await crypto.subtle.verify("Ed25519", key, sigBytes, msgBytes);
     if (!valid) return { ok: false, reason: "signature_mismatch" };
-    return { ok: true, pubkey_hex: pubkey_hex.toLowerCase(), payload };
+    // Enforce canonical x402 claim format: macropulse:v1:batch:<amount_usd>:USDC:<exp_unix>
+    const parts = payload.split(":");
+    if (parts.length !== 6 || parts[0] !== "macropulse" || parts[1] !== "v1" || parts[2] !== "batch" || parts[4].toUpperCase() !== "USDC") {
+      return { ok: false, reason: "invalid_claim_format" };
+    }
+    const amt = Number(parts[3]);
+    const exp = Number(parts[5]);
+    if (!Number.isFinite(amt) || amt < 0.002) {
+      return { ok: false, reason: "insufficient_amount" };
+    }
+    if (!Number.isFinite(exp) || exp < Math.floor(Date.now() / 1000)) {
+      return { ok: false, reason: "expired_payment_claim" };
+    }
+    return { ok: true, pubkey_hex: pubkey_hex.toLowerCase(), payload, amount_usd: amt, exp };
   } catch {
     return { ok: false, reason: "crypto_verify_error" };
   }
