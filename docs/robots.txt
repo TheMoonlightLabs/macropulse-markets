@@ -1,0 +1,6 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://themoonlightlabs.github.io/macropulse-markets/sitemap.xml
+# LLMs context: https://themoonlightlabs.github.io/macropulse-markets/llms.txt
+# Live API: https://an-omar-macropulse.moonlightlabs.workers.dev
