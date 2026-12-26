@@ -36,6 +36,27 @@ const CORS_HEADERS = {
   "Access-Control-Allow-Headers": "Content-Type, X-PAYMENT, Authorization"
 };
 
+const CACHE_MAX_ENTRIES = 64;
+const responseCache = new Map();
+
+function getCached(key) {
+  const entry = responseCache.get(key);
+  if (!entry) return null;
+  if (Date.now() >= entry.expiresAt) {
+    responseCache.delete(key);
+    return null;
+  }
+  return entry.body;
+}
+
+function setCached(key, body, ttlMs) {
+  if (responseCache.size >= CACHE_MAX_ENTRIES) {
+    const oldest = responseCache.keys().next().value;
+    if (oldest !== undefined) responseCache.delete(oldest);
+  }
+  responseCache.set(key, { body, expiresAt: Date.now() + ttlMs });
+}
+
 function jsonResponse(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data, null, 2), {
     status,
@@ -371,6 +392,22 @@ export async function handleRequest(request, fetchImpl = fetch) {
   }
 
   if (request.method === "GET" && path === "/v1/snapshot") {
+    const useCache = fetchImpl === fetch;
+    const cacheKey = "snapshot";
+    if (useCache) {
+      const hit = getCached(cacheKey);
+      if (hit) {
+        return new Response(hit, {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json; charset=utf-8",
+            "Cache-Control": "public, max-age=60",
+            "X-Cache": "HIT",
+            ...CORS_HEADERS
+          }
+        });
+      }
+    }
     const [btcR, ethR, dgs10R, dgs2R, debtR] = await Promise.allSettled([
       fetchCoinbaseStats(fetchImpl, "BTC-USD"),
       fetchCoinbaseStats(fetchImpl, "ETH-USD"),
@@ -414,7 +451,17 @@ export async function handleRequest(request, fetchImpl = fetch) {
       }
     };
     const provenance_sha256 = await sha256Hex(payload);
-    return jsonResponse({ ...payload, provenance_sha256 });
+    const body = JSON.stringify({ ...payload, provenance_sha256 });
+    if (useCache) setCached(cacheKey, body, 60_000);
+    return new Response(body, {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "public, max-age=60",
+        "X-Cache": "MISS",
+        ...CORS_HEADERS
+      }
+    });
   }
 
   if (request.method === "GET" && path.startsWith("/v1/fred/")) {
