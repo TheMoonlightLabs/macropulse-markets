@@ -118,16 +118,24 @@ test("POST /v1/batch enforces prop-1 x402 negative tests (missing, arbitrary, du
   assert.equal(r3.status, 402);
 });
 
-test("POST /v1/batch accepts real WebCrypto Ed25519 signed X-PAYMENT header", async () => {
+test("POST /v1/batch accepts real WebCrypto Ed25519 signed X-PAYMENT header and rejects underpaid/expired claims", async () => {
   const kp = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
   const rawPub = new Uint8Array(await crypto.subtle.exportKey("raw", kp.publicKey));
   const pubHex = Array.from(rawPub, (b) => b.toString(16).padStart(2, "0")).join("");
-  const payload = "macropulse:v1:batch:0.002:usdc";
+  const futureExp = Math.floor(Date.now() / 1000) + 300;
+  const payload = `macropulse:v1:batch:0.002:USDC:${futureExp}`;
   const sig = new Uint8Array(await crypto.subtle.sign("Ed25519", kp.privateKey, new TextEncoder().encode(payload)));
   const sigHex = Array.from(sig, (b) => b.toString(16).padStart(2, "0")).join("");
 
   const v = await verifyEd25519Payment(JSON.stringify({ pubkey_hex: pubHex, payload, signature_hex: sigHex }));
   assert.equal(v.ok, true);
+
+  // Underpaid signed claim must be rejected
+  const cheapPayload = `macropulse:v1:batch:0.0001:USDC:${futureExp}`;
+  const cheapSig = Array.from(new Uint8Array(await crypto.subtle.sign("Ed25519", kp.privateKey, new TextEncoder().encode(cheapPayload))), (b) => b.toString(16).padStart(2, "0")).join("");
+  const vCheap = await verifyEd25519Payment(JSON.stringify({ pubkey_hex: pubHex, payload: cheapPayload, signature_hex: cheapSig }));
+  assert.equal(vCheap.ok, false);
+  assert.equal(vCheap.reason, "insufficient_amount");
 
   const res = await handleRequest(new Request("https://example.com/v1/batch", {
     method: "POST",
